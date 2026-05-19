@@ -47,7 +47,7 @@ interface KlineRow {
 
 function parseTxKline(rows: string[][]): KlineRow[] {
   return rows.map((r) => ({
-    date: r[0], open: r[1], close: r[2], high: r[3], low: r[4], volume: r[5],
+    date: r[0] ?? "", open: r[1] ?? "", close: r[2] ?? "", high: r[3] ?? "", low: r[4] ?? "", volume: r[5] ?? "",
   }));
 }
 
@@ -96,15 +96,19 @@ async function showKline(code: string, market: Market, rawInterval: string, opti
 
 // ── Python 财务数据 (via finance.py) ─────────────────
 
-function resolvePython(): string {
+async function resolvePython() {
   const localVenv = new URL(".venv/bin/python", import.meta.url).pathname;
-  try { Bun.file(localVenv).size; return localVenv; } catch {}
-  return "python3";
+
+  const file = Bun.file(localVenv)
+  if(await file.exists()) {
+    return localVenv
+  }
+  return "python3"
 }
 
 async function callPythonFinance(market: string, code: string, limit: number) {
   const scriptPath = new URL("finance.py", import.meta.url).pathname;
-  const proc = Bun.spawn([resolvePython(), scriptPath, market, code, String(limit)], {
+  const proc = Bun.spawn([await resolvePython(), scriptPath, market, code, String(limit)], {
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -154,16 +158,16 @@ function printTable(rows: Record<string, any>[]) {
     return;
   }
 
-  const keys = Object.keys(rows[0]);
+  const keys = Object.keys(rows[0]!);
   const widths = keys.map((k) => Math.max(k.length, ...rows.map((r) => String(r[k] ?? "").length)));
 
-  const header = keys.map((k, i) => k.padEnd(widths[i])).join("  ");
-  const sep = widths.map((w) => "─".repeat(w)).join("──");
+  const header = keys.map((k, i) => k.padEnd(widths[i]!)).join("  ");
+  const sep = widths.map((w) => "─".repeat(w!)).join("──");
   console.log(`  ${header}`);
   console.log(`  ${sep}`);
 
   for (const row of rows) {
-    const line = keys.map((k, i) => String(row[k] ?? "").padEnd(widths[i])).join("  ");
+    const line = keys.map((k, i) => String(row[k] ?? "").padEnd(widths[i]!)).join("  ");
     console.log(`  ${line}`);
   }
   console.log(`\n  共 ${rows.length} 条数据\n`);
@@ -181,7 +185,7 @@ interface CliOptions {
 }
 
 function parseArgs(args: string[]): CliOptions {
-  const code = args[0];
+  const code = args[0] ?? "";
   let command: Command = "kline";
   let rawInterval = "d";
   let limit = DEFAULT_LIMIT;
@@ -190,8 +194,9 @@ function parseArgs(args: string[]): CliOptions {
 
   for (let i = 1; i < args.length; i++) {
     const arg = args[i];
+    if (!arg) continue;
     if (arg === "-n" || arg === "--limit") {
-      limit = parseInt(args[++i], 10) || DEFAULT_LIMIT;
+      limit = parseInt(args[++i] ?? "", 10) || DEFAULT_LIMIT;
     } else if (arg === "-s" || arg === "--start") {
       startDate = args[++i];
     } else if (arg === "-e" || arg === "--end") {
