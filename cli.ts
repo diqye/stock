@@ -1,22 +1,10 @@
-import { StockSDK } from "stock-sdk";
-
-const sdk = new StockSDK();
-
 // ── 类型 ──────────────────────────────────────────────
 
 type Market = "a" | "hk" | "us";
-type AInterval = "daily" | "weekly" | "monthly" | "1m" | "5m" | "15m" | "30m" | "60m";
 type Command = "kline" | "finance";
 
-const A_INTERVALS: Record<string, AInterval> = {
-  "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "60m": "60m",
-  d: "daily", w: "weekly", m: "monthly",
-};
-
-const EM_KLT: Record<string, string> = {
-  "1m": "1", "5m": "5", "15m": "15", "30m": "30", "60m": "60",
-  d: "101", w: "102", m: "103",
-};
+const DAY_INTERVALS = ["d", "w", "m"] as const;
+type DayInterval = typeof DAY_INTERVALS[number];
 
 const DEFAULT_LIMIT = 30;
 
@@ -32,47 +20,78 @@ function toPureCode(code: string): string {
   return code.replace(/^(sh|sz|bj)/i, "").padStart(6, "0");
 }
 
-// ── 东方财富 API: K 线 ───────────────────────────────
+// ── 腾讯财经 API: K 线 (日/周/月) ──────────────────
 
-interface EmKlineRow {
-  date: string; open: string; close: string; high: string; low: string;
-  volume: string; amount: string; amplitude: string;
-  changePercent: string; change: string; turnoverRate: string;
+function toTxCode(code: string, market: Market): string {
+  if (market === "hk") return `hk${code.replace(/\.HK$/i, "").padStart(5, "0")}`;
+  if (market === "us") return `us${code.toUpperCase()}`;
+  const pure = toPureCode(code);
+  if (pure.startsWith("6") || pure.startsWith("9")) return `sh${pure}`;
+  if (pure.startsWith("8") || pure.startsWith("4")) return `bj${pure}`;
+  return `sz${pure}`;
 }
 
-function parseEmKline(raw: string): EmKlineRow {
-  const [date, open, close, high, low, volume, amount, amplitude, changePercent, change, turnoverRate] = raw.split(",");
-  return { date, open, close, high, low, volume, amount, amplitude, changePercent, change, turnoverRate };
+function toTxPeriod(interval: DayInterval): string {
+  return interval === "d" ? "day" : interval === "w" ? "week" : "month";
 }
 
-async function fetchEmKline(secid: string, klt: string, options: { limit: number; startDate?: string; endDate?: string }) {
-  const url = new URL("https://push2his.eastmoney.com/api/qt/stock/kline/get");
-  url.searchParams.set("secid", secid);
-  url.searchParams.set("fields1", "f1,f2,f3,f4,f5,f6");
-  url.searchParams.set("fields2", "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61");
-  url.searchParams.set("klt", klt);
-  url.searchParams.set("fqt", "0");
-  url.searchParams.set("beg", options.startDate?.replace(/-/g, "") ?? "0");
-  url.searchParams.set("end", options.endDate?.replace(/-/g, "") ?? "20500101");
-  url.searchParams.set("lmt", "0");
+function toTxApiPath(market: Market): string {
+  if (market === "hk") return "hkfqkline";
+  if (market === "us") return "usfqkline";
+  return "fqkline";
+}
 
-  const resp = await fetch(url.toString());
+interface KlineRow {
+  date: string; open: string; close: string; high: string; low: string; volume: string;
+}
+
+function parseTxKline(rows: string[][]): KlineRow[] {
+  return rows.map((r) => ({
+    date: r[0], open: r[1], close: r[2], high: r[3], low: r[4], volume: r[5],
+  }));
+}
+
+async function fetchKline(code: string, market: Market, interval: DayInterval, options: { limit: number; startDate?: string; endDate?: string }) {
+  const txCode = toTxCode(code, market);
+  const period = toTxPeriod(interval);
+  const apiPath = toTxApiPath(market);
+
+  const start = options.startDate?.replace(/-/g, "") ?? "";
+  const end = options.endDate?.replace(/-/g, "") ?? "";
+  // param 格式: code,period,start,end,count,qfq  (必须6段)
+  const url = `https://web.ifzq.gtimg.cn/appstock/app/${apiPath}/get?param=${txCode},${period},${start},${end},500,qfq`;
+
+  const resp = await fetch(url, { signal: AbortSignal.timeout(10000) });
   const json = await resp.json() as any;
 
-  if (json.rc !== 0 || !json.data?.klines) {
-    throw new Error(`无数据 (rc=${json.rc})`);
-  }
+  const stockData = json.data?.[txCode];
+  if (!stockData) throw new Error("无数据");
 
-  return {
-    name: json.data.name as string,
-    code: json.data.code as string,
-    klines: (json.data.klines as string[]).map(parseEmKline),
-  };
+  const rows: string[][] = stockData[`qfq${period}`] ?? stockData[period] ?? [];
+  if (!rows.length) throw new Error("无K线数据");
+
+  return parseTxKline(rows).slice(-options.limit);
 }
 
-function toEmSecid(code: string, market: Market): string {
-  if (market === "hk") return `116.${code.replace(/\.HK$/i, "").padStart(5, "0")}`;
-  return `105.${code}`;
+// ── K 线展示 ─────────────────────────────────────────
+
+const PERIOD_LABELS: Record<string, string> = { d: "日线", w: "周线", m: "月线" };
+const MARKET_LABELS: Record<Market, string> = { a: "A股", hk: "港股", us: "美股" };
+
+async function showKline(code: string, market: Market, rawInterval: string, options: { limit: number; startDate?: string; endDate?: string }) {
+  if (!DAY_INTERVALS.includes(rawInterval as DayInterval)) {
+    console.error(`❌ 不支持级别 "${rawInterval}"，可选: ${DAY_INTERVALS.join(", ")} (日/周/月线)`);
+    process.exit(1);
+  }
+  const interval = rawInterval as DayInterval;
+
+  console.log(`\n📊 ${MARKET_LABELS[market]} ${code} · ${PERIOD_LABELS[interval]}K线\n`);
+
+  const rows = await fetchKline(code, market, interval, options);
+
+  printTable(rows.map((r) => ({
+    日期: r.date, 开盘: r.open, 收盘: r.close, 最高: r.high, 最低: r.low, 成交量: r.volume,
+  })));
 }
 
 // ── Python 财务数据 (via finance.py) ─────────────────
@@ -101,104 +120,15 @@ async function callPythonFinance(market: string, code: string, limit: number) {
   return JSON.parse(stdout);
 }
 
-// ── A 股 K 线 ─────────────────────────────────────────
-
-async function fetchAShare(code: string, interval: AInterval, options: { limit: number; startDate?: string; endDate?: string }) {
-  const isMinute = ["1m", "5m", "15m", "30m", "60m"].includes(interval);
-  const periodLabel = isMinute
-    ? `${interval}分钟`
-    : interval === "daily" ? "日线" : interval === "weekly" ? "周线" : "月线";
-
-  console.log(`\n📊 A股 ${code} · ${periodLabel}K线\n`);
-
-  if (isMinute) {
-    const rows = await sdk.getMinuteKline(code, {
-      period: interval as "1m" | "5m" | "15m" | "30m" | "60m",
-      startDate: options.startDate ? `${options.startDate} 09:30:00` : undefined,
-      endDate: options.endDate ? `${options.endDate} 15:00:00` : undefined,
-    });
-    const list = (Array.isArray(rows) ? rows : []) as any[];
-    const sliced = list.slice(-options.limit);
-    printTable(
-      sliced.map((r: any) => ({
-        时间: r.time ?? r.date ?? "",
-        开盘: fmt(r.open),
-        收盘: fmt(r.close),
-        最高: fmt(r.high),
-        最低: fmt(r.low),
-        成交量: r.volume,
-        涨跌幅: r.changePercent != null ? `${r.changePercent}%` : "",
-      })),
-    );
-  } else {
-    const rows = await sdk.getHistoryKline(code, {
-      period: interval as "daily" | "weekly" | "monthly",
-      adjust: "qfq",
-      startDate: options.startDate?.replace(/-/g, ""),
-      endDate: options.endDate?.replace(/-/g, ""),
-    });
-    const sliced = rows.slice(-options.limit);
-    printTable(
-      sliced.map((r) => ({
-        日期: r.date,
-        开盘: fmt(r.open),
-        收盘: fmt(r.close),
-        最高: fmt(r.high),
-        最低: fmt(r.low),
-        成交量: r.volume,
-        涨跌幅: r.changePercent != null ? `${r.changePercent}%` : "",
-      })),
-    );
-  }
-}
-
-// ── 港股 / 美股 K 线 ────────────────────────────────
-
-async function fetchEm(code: string, market: Market, rawInterval: string, options: { limit: number; startDate?: string; endDate?: string }) {
-  const klt = EM_KLT[rawInterval];
-  if (!klt) {
-    console.error(`❌ 港股/美股不支持级别 "${rawInterval}"，可选: ${Object.keys(EM_KLT).join(", ")}`);
-    process.exit(1);
-  }
-
-  const isMinute = ["1m", "5m", "15m", "30m", "60m"].includes(rawInterval);
-  const periodLabel = isMinute
-    ? `${rawInterval}分钟`
-    : rawInterval === "d" ? "日线" : rawInterval === "w" ? "周线" : "月线";
-
-  const marketLabel = market === "hk" ? "港股" : "美股";
-  const secid = toEmSecid(code, market);
-
-  console.log(`\n📊 ${marketLabel} ${code} · ${periodLabel}K线\n`);
-
-  const { name, klines } = await fetchEmKline(secid, klt, options);
-  const sliced = klines.slice(-options.limit);
-  console.log(`  ${name}\n`);
-
-  printTable(
-    sliced.map((k) => ({
-      日期: k.date,
-      开盘: k.open,
-      收盘: k.close,
-      最高: k.high,
-      最低: k.low,
-      成交量: k.volume,
-      涨跌幅: `${k.changePercent}%`,
-    })),
-  );
-}
-
-// ── 财务数据展示 (统一调用 Python) ──────────────────
+// ── 财务数据展示 ──────────────────────────────────────
 
 async function showFinance(code: string, market: Market, limit: number) {
-  const marketLabel = market === "a" ? "A股" : market === "hk" ? "港股" : "美股";
+  const marketLabel = MARKET_LABELS[market];
   const pyCode = market === "hk" ? code.replace(/\.HK$/i, "").padStart(5, "0") : market === "a" ? toPureCode(code) : code;
 
   const result = await callPythonFinance(market, pyCode, limit);
 
-  if (result.error) {
-    throw new Error(result.error);
-  }
+  if (result.error) throw new Error(result.error);
 
   console.log(`\n💰 ${marketLabel} ${code} · 财务数据\n`);
 
@@ -217,11 +147,6 @@ async function showFinance(code: string, market: Market, limit: number) {
 }
 
 // ── 工具函数 ──────────────────────────────────────────
-
-function fmt(n: number | null | undefined): string {
-  if (n == null) return "-";
-  return Number.isInteger(n) ? String(n) : n.toFixed(2);
-}
 
 function printTable(rows: Record<string, any>[]) {
   if (rows.length === 0) {
@@ -295,8 +220,7 @@ function printHelp() {
   美股: AAPL, TSLA
 
 级别 (仅K线):
-  A股:  1m | 5m | 15m | 30m | 60m | d(日线) | w(周线) | m(月线)
-  港股/美股: 1m | 5m | 15m | 30m | 60m | d(日线) | w(周线) | m(月线)
+  d(日线) | w(周线) | m(月线)
   默认: d (日线)
 
 选项:
@@ -305,13 +229,13 @@ function printHelp() {
   -e, --end <日期>      结束日期 (格式: 2024-12-31)
 
 示例:
-  bun cli.ts 000001                    # 平安银行 日线 最近30条
+  bun cli.ts 000001                    # 平安银行 日线
   bun cli.ts 000001 w -n 50           # 平安银行 周线 最近50条
   bun cli.ts 0700.HK d -n 15          # 腾讯控股 日线
   bun cli.ts AAPL w -n 10             # 苹果 周线
   bun cli.ts 000001 fin               # 平安银行 财务数据
   bun cli.ts sh600519 fin -n 8        # 贵州茅台 最近8期财务数据
-  bun cli.ts 0700.HK fin              # 腾讯控股 财务数据(概览+利润表)
+  bun cli.ts 0700.HK fin              # 腾讯控股 财务数据
   bun cli.ts AAPL fin                 # 苹果 财务数据
 `);
 }
@@ -333,16 +257,7 @@ async function main() {
     if (command === "finance") {
       await showFinance(code, market, limit);
     } else {
-      if (market === "a") {
-        const interval = A_INTERVALS[rawInterval];
-        if (!interval) {
-          console.error(`❌ A股不支持级别 "${rawInterval}"，可选: ${Object.keys(A_INTERVALS).join(", ")}`);
-          process.exit(1);
-        }
-        await fetchAShare(code, interval, { limit, startDate, endDate });
-      } else {
-        await fetchEm(code, market, rawInterval, { limit, startDate, endDate });
-      }
+      await showKline(code, market, rawInterval, { limit, startDate, endDate });
     }
   } catch (err: any) {
     console.error(`❌ 获取数据失败: ${err.message ?? err}`);

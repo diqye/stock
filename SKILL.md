@@ -60,7 +60,7 @@ bun cli.ts <股票代码> [命令] [级别] [选项]
 
 ### K-line Intervals
 
-`1m` `5m` `15m` `30m` `60m` `d`(daily) `w`(weekly) `m`(monthly), default: `d`
+`d`(daily) `w`(weekly) `m`(monthly), default: `d`
 
 ### Options
 
@@ -84,11 +84,6 @@ bun cli.ts 000001
 **A-share weekly, 50 rows:**
 ```bash
 bun cli.ts 000001 w -n 50
-```
-
-**A-share minute-level:**
-```bash
-bun cli.ts 000001 5m -n 60
 ```
 
 **HK stock daily:**
@@ -214,7 +209,7 @@ When a user asks about stocks:
 |-----------|---------|
 | "看看茅台走势" / "茅台行情" | `bun cli.ts 600519` |
 | "腾讯最近周线" | `bun cli.ts 0700.HK w` |
-| "苹果5分钟线" | `bun cli.ts AAPL 5m` |
+| "苹果5分钟线" | `bun cli.ts AAPL d` (分钟线暂不支持) |
 | "平安银行财务" / "平安银行财报" | `bun cli.ts 000001 fin` |
 | "茅台最近4期财务" | `bun cli.ts 600519 fin -n 4` |
 | "腾讯赚钱吗" / "腾讯估值" | `bun cli.ts 0700.HK fin` |
@@ -224,8 +219,7 @@ When a user asks about stocks:
 
 | Data | Market | Source |
 |------|--------|--------|
-| K-line | A-share | stock-sdk (Tencent Finance) |
-| K-line | HK/US | East Money API |
+| K-line | A-share/HK/US | Tencent Finance API |
 | Financial | A-share | AKShare `stock_financial_analysis_indicator` |
 | Financial | HK | AKShare `stock_hk_financial_indicator_em` + `stock_financial_hk_report_em` |
 | Financial | US | AKShare `stock_financial_us_analysis_indicator_em` |

@@ -37,7 +37,7 @@ bun cli.ts <股票代码> [命令] [级别] [选项]
 
 ### K 线级别
 
-`1m` `5m` `15m` `30m` `60m` `d`(日线) `w`(周线) `m`(月线)，默认 `d`
+`d`(日线) `w`(周线) `m`(月线)，默认 `d`
 
 ### 选项
 
@@ -64,8 +64,7 @@ bun cli.ts AAPL fin                # 美股 财务数据
 
 | 数据 | 市场 | 来源 |
 |------|------|------|
-| K 线 | A 股 | stock-sdk (腾讯财经) |
-| K 线 | 港股/美股 | 东方财富 API |
+| K 线 | A 股/港股/美股 | 腾讯财经 API |
 | 财务 | A 股 | AKShare `stock_financial_analysis_indicator` |
 | 财务 | 港股 | AKShare `stock_hk_financial_indicator_em` + `stock_financial_hk_report_em` |
 | 财务 | 美股 | AKShare `stock_financial_us_analysis_indicator_em` |
